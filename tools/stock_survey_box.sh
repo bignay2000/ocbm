@@ -83,6 +83,22 @@ secret() {  # $1 path: true when the file may hold a secret (names from a stock 
       "$(cat "$g/value" 2>/dev/null)" "$(cat "$g/active_low" 2>/dev/null)"
   done
 
+  # Which USB controller faces which side, what each gadget presents, and where the Apple
+  # authentication coprocessor sits: the facts a port to another Carlinkit box type starts from.
+  sec "usb and i2c"
+  show 'ls -la /sys/bus/platform/devices/ | grep -i -E "ci_hdrc|usb|i2c"'
+  for a in /sys/class/android_usb/android0 /sys/class/android_usb_accessory/android0; do
+    [ -e "$a" ] || continue
+    printf '%s state=%s functions=%s enable=%s id=%s:%s\n' "$a" "$(cat "$a/state" 2>/dev/null)" \
+      "$(cat "$a/functions" 2>/dev/null)" "$(cat "$a/enable" 2>/dev/null)" \
+      "$(cat "$a/idVendor" 2>/dev/null)" "$(cat "$a/idProduct" 2>/dev/null)"
+  done
+  show 'ls -la /dev/i2c* /sys/bus/i2c/devices/ 2>/dev/null'
+  for d in /sys/bus/i2c/devices/*; do
+    [ -e "$d/name" ] && printf '%s name=%s\n' "$d" "$(cat "$d/name" 2>/dev/null)"
+  done
+  show 'cat /proc/bus/input/devices 2>/dev/null'
+
   sec "processes"
   show 'ps w'
   show 'netstat -lntu 2>/dev/null'

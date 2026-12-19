@@ -16,4 +16,17 @@ stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/tmp"
 install -m 755 "$REPO/tools/stock_survey_box.sh" "$stage/tmp/once.sh"
-"$REPO/tools/make_update_img.sh" pack "$stage" "$OUT/A15W_Update.img"
+# BOX_TYPES: the /etc/box_product_type values to build an image for (default: the CCPA's, A15W). The
+# stock updater reads only <its own type>_Update.img, so several images can share one stick: a box
+# ignores the others. Each type has its own image key (ludwig-v's Firmware_Tools/Firmware*.sh).
+for t in ${BOX_TYPES:-A15W}; do
+  case "$t" in
+    A15W)  k=AutoPlay9uPT4n17 ;;
+    U2AC*) k=CarPlayiHXF1o74i ;;
+    U2AW*) k=CarPlayBbnF6ecFP ;;
+    *) echo "stock_survey: no image key known for box type $t" >&2; exit 1 ;;
+  esac
+  UPDATE_IMG_KEY="$k" "$REPO/tools/make_update_img.sh" pack "$stage" "$OUT/${t}_Update.img"
+  mv "$OUT/SHA256SUMS" "$OUT/${t}_Update.img.sha256"
+done
+exit 0

@@ -1,0 +1,182 @@
+# OCBM port to the Carlinkit CPC200-2air (U2AC)
+
+Working notes for bringing OCBM to a Carlinkit CPC200-2air wireless CarPlay dongle, used with a
+2018 Chevy Equinox. Started 2026-12-19. Nothing here has been flashed to or run on the device
+except the read-only survey.
+
+## Goal
+
+- Fast wireless CarPlay for two known iPhones.
+- No Android Auto, no web UI, no features that are not needed.
+- Open userspace in Rust, built from this repo, replacing Carlinkit's closed programs.
+
+## The device
+
+Label: `MODEL: CPC200-2air`, `FCC ID: 2AYC2-CPC200`, 5 V 1 A.
+
+Surveyed 2026-12-19 with `tools/stock_survey.sh` (report: `scratchpad/u2ac_survey/ocbm_survey_1/`,
+not committed).
+
+| | Value |
+|---|---|
+| Box product type | `U2AC_AUTOKIT` |
+| Stock firmware | 2024.12.23.1352 |
+| SoC | Freescale i.MX6 UltraLite, one Cortex-A7 core |
+| Kernel | 3.14.52+g94d07bb, build #242, 21 Mar 2024 |
+| RAM | 123 MB total, about 70 MB free with the stock stack running |
+| Flash | 16 MB SPI NOR: 256 KB u-boot, 3328 KB kernel, 12800 KB jffs2 rootfs |
+| Rootfs free | 1224 KB (90% used) |
+| Wi-Fi / Bluetooth | Realtek RTL8822CS, SDIO `0x024c:0xc822`, driver `88x2cs.ko`, interfaces `wlan0` and `sta0` |
+| Bluetooth attach | `rtk_hciattach -s 115200 ttymxc2 rtk_h5` |
+| I2C | `/dev/i2c-0` and `/dev/i2c-1` present; Apple auth chip address not confirmed |
+| u-boot md5 (`mtd0`) | `6aba63e5970cfb885d9d04a36cc71395` |
+| kernel md5 (`mtd1`) | `0b22506245663b6a9fd7d8e77c46da74` |
+
+Ports: USB-C goes to the car (and supplies power). USB-A is a host port, used for the firmware
+stick and for a wired phone.
+
+## How it compares to OCBM's target (CPC200-CCPA)
+
+| | CCPA | This U2AC | Status |
+|---|---|---|---|
+| Kernel | 3.14.52 | 3.14.52 | same |
+| Phone-facing USB gadget | `iap2,ncm`, `08e4:01c0` | `iap2,ncm`, `08e4:01c0` | same |
+| Radio | six chips supported, RTL8822CS demonstrated | RTL8822CS | same |
+| `busybox` | identical binary | identical binary | same |
+| Stock updater `update_box.sh` | runs `tmp/once.sh` before any copy | identical script (2024.03 and 2024.07 firmware) | same |
+| Update image key | `AutoPlay9uPT4n17` | `CarPlayiHXF1o74i` | differs |
+| Update image name | `A15W_Update.img` | `U2AC_AUTOKIT_Update.img` | differs |
+| Apple auth chip | `/dev/i2c-1 @0x11` | unknown | to confirm |
+| Far side of the dongle | Android app (Carlink) over the OCBM protocol | the car's factory radio | **different product** |
+
+## The gap
+
+OCBM implements the phone-facing half only: the dongle is a CarPlay accessory to the iPhone, and
+hands the encrypted streams to a host app that OCBM's authors also wrote.
+
+On the 2air the far side is the car's radio, which expects a wired iPhone. Stock firmware does
+this with:
+
+- `g_iphone.ko`, `f_ptp.ko`, `f_ptp_appledev.ko`, `f_ptp_appledev2.ko`: kernel modules that make the
+  USB-C port enumerate as an iPhone. Already on the device and reusable.
+- `cdc_ncm.ko`: host-side network driver for the link the car exposes after the USB role switch.
+- `fakeiOSDevice` (894 KB, closed, packed): speaks iAP2 in the phone role and runs the CarPlay
+  session toward the car.
+
+There is no open implementation of that third piece. A new daemon has to:
+
+1. Bring up the fake-iPhone gadget and handle the car's USB role-switch request.
+2. Speak iAP2 in the *device* (phone) role. OCBM has only the accessory role.
+3. Open a CarPlay session to the car as the sender. OCBM has only the receiver, and its pairing
+   crate is server-side only.
+4. Relay video, audio and input between the phone session and the car session, in process,
+   replacing the OCBM host app.
+
+Working assumption, not yet tested: this side needs no Apple secret, because in CarPlay the car
+authenticates itself to the phone and not the reverse.
+
+## Stock boot timeline
+
+From the kernel log of the surveyed unit. Times are from kernel start; bootloader time is not
+included.
+
+| Time | Event |
+|---|---|
+| 1.2 s | root filesystem mounted |
+| 4.0 s | Bluetooth UART driver loaded |
+| 6.3–7.2 s | Wi-Fi interface up |
+| 7.7 s | phone-facing `iap2,ncm` gadget configured |
+| 9.1–10.5 s | Bluetooth pages and connects to a paired phone |
+| 13.5 s | fake-iPhone gadget loaded; first moment the car can see the dongle |
+
+`/script/start_main_service.sh` holds three fixed sleeps (3 s, 4 s, 6 s) after starting the main
+program. The radios are ready about 6 seconds before the dongle presents itself to the car.
+
+## Flash budget
+
+The four OCBM box programs, as built here:
+
+| Program | Size |
+|---|---|
+| `carplayd` | 2,071,928 |
+| `ocbmd` | 706,680 |
+| `btd` | 635,304 |
+| `iap2d` | 562,760 |
+| Total | about 3.98 MB |
+
+Free space is 1.2 MB, so stock files must be removed first. Largest stock candidates:
+
+| File | Size |
+|---|---|
+| `/usr/sbin/fakeiOSDevice` | 894,416 (needed until replaced) |
+| `/usr/sbin/ui.tar.gz` | 726,254 |
+| `/usr/sbin/ARMAndroidAuto` | 599,804 |
+| `/usr/sbin/AppleCarPlay` | 318,316 |
+| `/usr/sbin/boxImgTools.zip` | 258,163 |
+| `/usr/sbin/AAaoaForword` | 244,764 |
+| `/usr/sbin/ARMadb-driver` | 227,644 |
+| `/usr/sbin/ARMiPhoneIAP2` | 181,400 |
+
+## Building
+
+```sh
+export PATH=/opt/homebrew/opt/rustup/bin:$PATH
+sh build.sh
+```
+
+Needs (all installed on the build Mac with Homebrew): `rustup` with stable and nightly toolchains,
+nightly `rust-src`, target `armv7-unknown-linux-musleabihf`, `zig`, `cargo-zigbuild`, and the
+fdk-aac 2.0.3 source at `scratchpad/fdk/src`.
+
+## Survey stick
+
+```sh
+BOX_TYPES="U2AC_AUTOKIT U2AW_AUTOKIT" tools/stock_survey.sh scratchpad/u2ac_survey
+```
+
+Copy the `.img` files to the root of a FAT32 (MBR) stick, power the dongle from USB-C, insert the
+stick into USB-A. LED meanings from the stock `etc/rgbLight.conf`:
+
+| LED | Meaning |
+|---|---|
+| green and red alternating | update image being processed (survey running) |
+| amber, 1 s on, 0.5 s off | fault (the survey's deliberate failed update) |
+
+The survey writes only to the stick. Power-cycle the dongle afterwards; stock keeps CarPlay down
+after a failed update.
+
+## Risks
+
+- **No recovery without hardware.** u-boot is HAB-signed, so USB serial-download recovery does not
+  work. Unbricking means rewriting the SPI flash with a clip programmer.
+- **No flash dump taken yet.** Activation data (`/etc/uuid_sign`) is unique to the unit and cannot
+  be regenerated. Dump the flash before any write to the rootfs.
+- **Firmware is newer than the public archive.** 2024.12.23.1352 is not in the ludwig-v repo, so
+  there is no stock image to restore from other than this unit's own dump.
+- **iOS changes.** Carlinkit absorbs CarPlay changes with firmware updates; an own implementation
+  has to keep up itself.
+
+## Open questions
+
+- Apple auth chip bus and address on this board.
+- Which USB controller (`ci_hdrc.0` or `ci_hdrc.1`) serves USB-C and which serves USB-A.
+- Whether Apple's CarPlay Simulator on a Mac accepts the dongle as a wired iPhone. The Mac does
+  enumerate it as one, so this is worth a test as a bench substitute for the car.
+- Whether the car verifies anything about the phone during the wired session.
+
+## Next steps
+
+1. Get a SPI clip programmer and dump the 16 MB flash.
+2. Get a shell on the device (custom image with dropbear, or a `once.sh` that enables it).
+3. Probe the Apple auth chip; capture the stock userspace log (`/tmp/ttyLog`) for a full session
+   with the car.
+4. Capture USB traffic between the stock dongle and the car, or a bench head unit.
+5. Run OCBM's phone-facing daemons on the device alongside stock, without the car, to confirm the
+   phone half works on this board.
+6. Write the car-facing daemon.
+
+## References
+
+- This fork: `bignay2000/ocbm`, from `enigy/ocbm` (itself forked from `lvalen91/ocbm`).
+- Stock firmware, extracts and image keys: `ludwig-v/wireless-carplay-dongle-reverse-engineering`.
+- Another from-scratch rewrite, in Rust, for a different Carlinkit model: `catplay-labs/catplay`.

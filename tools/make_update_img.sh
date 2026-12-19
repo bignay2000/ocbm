@@ -16,7 +16,11 @@
 # Keep images out of ~/Documents (iCloud); callers default to ~/.cache/carlink-artifacts.
 set -euo pipefail
 
-KEY="$(printf %s AutoPlay9uPT4n17 | od -A n -t x1 | tr -d ' \n')"
+# UPDATE_IMG_KEY: the 16-character key of another Carlinkit box type (each product type has its own;
+# tools/stock_survey.sh maps them). Default: the CCPA's (A15W).
+UPDATE_IMG_KEY="${UPDATE_IMG_KEY:-AutoPlay9uPT4n17}"
+[ "${#UPDATE_IMG_KEY}" -eq 16 ] || { echo "make_update_img: UPDATE_IMG_KEY must be 16 characters" >&2; exit 1; }
+KEY="$(printf %s "$UPDATE_IMG_KEY" | od -A n -t x1 | tr -d ' \n')"
 
 die() { printf 'make_update_img: %s\n' "$*" >&2; exit 1; }
 
