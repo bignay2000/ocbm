@@ -28,7 +28,8 @@ not committed).
 | Rootfs free | 1224 KB (90% used) |
 | Wi-Fi / Bluetooth | Realtek RTL8822CS, SDIO `0x024c:0xc822`, driver `88x2cs.ko`, interfaces `wlan0` and `sta0` |
 | Bluetooth attach | `rtk_hciattach -s 115200 ttymxc2 rtk_h5` |
-| I2C | `/dev/i2c-0` and `/dev/i2c-1` present; Apple auth chip address not confirmed |
+| I2C | `i2c-0` (`21a0000.i2c`, audio codec wm8960 @0x1a) and `i2c-1` (`21a4000.i2c`); auth chip likely `i2c-1` |
+| USB controllers | `ci_hdrc.0` = USB-A host (stick enumerates here), `ci_hdrc.1` = USB-C car side; both OTG/UDC |
 | u-boot md5 (`mtd0`) | `6aba63e5970cfb885d9d04a36cc71395` |
 | kernel md5 (`mtd1`) | `0b22506245663b6a9fd7d8e77c46da74` |
 
@@ -46,7 +47,7 @@ stick and for a wired phone.
 | Stock updater `update_box.sh` | runs `tmp/once.sh` before any copy | identical script (2024.03 and 2024.07 firmware) | same |
 | Update image key | `AutoPlay9uPT4n17` | `CarPlayiHXF1o74i` | differs |
 | Update image name | `A15W_Update.img` | `U2AC_AUTOKIT_Update.img` | differs |
-| Apple auth chip | `/dev/i2c-1 @0x11` | unknown | to confirm |
+| Apple auth chip | `/dev/i2c-1 @0x11` | likely `i2c-1` (bus 0 is the codec) | probe to confirm |
 | Far side of the dongle | Android app (Carlink) over the OCBM protocol | the car's factory radio | **different product** |
 
 ## The gap
@@ -195,16 +196,27 @@ names. Nothing is written to flash; the update aborts. Backup taken 2026-12-19 (
 
 ## Open questions
 
-- Apple auth chip bus and address on this board.
-- Which USB controller (`ci_hdrc.0` or `ci_hdrc.1`) serves USB-C and which serves USB-A.
-- Whether the car verifies anything about the phone during the wired session.
+- **USB controllers — resolved (RAM probe, 2026-12-19).** `ci_hdrc.0` is the USB-A host port: the
+  firmware stick enumerates on it, and it is the OTG port that flips to host role. `ci_hdrc.1` is
+  the USB-C car-facing port by elimination — both are gadget-capable UDCs, but ci_hdrc.1 was not
+  exercised without a car. Reconfirm when a car session is captured.
+- **Apple auth chip — narrowed (RAM probe, 2026-12-19).** Two buses: `i2c-0` (`21a0000.i2c`) and
+  `i2c-1` (`21a4000.i2c`). The audio codec is on bus 0 (`i2cdetect -y -a 0 0x1a` → wm8960), so the
+  auth chip is almost certainly on `i2c-1`, matching the CCPA's `/dev/i2c-1 @0x11`. Auth runs through
+  `libHwDeviceAuthSDK.so` / `libauthagent.so` (`phone_link_deamon.sh`), so no script names the
+  address — but `i2cget`/`i2cset`/`i2cdetect` are on the box, so a targeted read of `i2c-1 @0x11`
+  can confirm it (not blind-scanned, by design).
+- Whether the car verifies anything about the phone during the wired session. Still open; needs a
+  bench head unit.
 
 ## Next steps
 
 1. ~~Dump the 16 MB flash.~~ Done 2026-12-19 via `tools/stock_backup.sh` (full read-only dump,
    verified, kept off-repo). A SPI clip programmer is still needed before the FIRST flash write.
-2. Run the RAM probe (`tools/ram_probe.sh`) on the unit: confirm the armv7 `ocbmd` executes from
-   `/tmp` and read back the hardware recon (auth-chip bus, `ci_hdrc` mapping, iface names).
+2. ~~Run the RAM probe.~~ Done 2026-12-19: `ocbmd` (static armv7) runs from `/tmp` on the unit
+   (`ocbmd wpa` → `usage()`, exit 2), with ~76 MB RAM free under the stock stack. Recon answered the
+   USB-controller and i2c-bus questions above; the fake-iPhone module set (`g_iphone`, `f_ptp*`) is
+   loaded and reusable; ifaces are `wlan0`/`sta0`/`ncm0`.
 3. Capture the stock userspace log (`/tmp/ttyLog`) for a full session with the car.
 4. Capture USB traffic between the stock dongle and the car, or a bench head unit.
 5. Run OCBM's phone-facing daemons from `/tmp` alongside stock (still RAM-only), without the car,
