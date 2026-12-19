@@ -92,6 +92,25 @@ included.
 `/script/start_main_service.sh` holds three fixed sleeps (3 s, 4 s, 6 s) after starting the main
 program. The radios are ready about 6 seconds before the dongle presents itself to the car.
 
+## CarPlay Simulator as a bench: does not work
+
+Tested 2026-12-19 on a Mac with Xcode 27.3, dongle on stock firmware, connected by USB-C.
+
+- The Mac enumerates the dongle as "iPhone", Apple Inc., `05ac:12a8`, with the serial the
+  fake-iPhone gadget prints in the dongle's kernel log.
+- Xcode does not list it: `xcrun devicectl list devices` and Device Hub show no such device.
+- In Xcode 27 CarPlay Simulator is the Device > CarPlay Simulator item in Device Hub and acts on
+  the selected device, so with no device listed it cannot be started.
+
+Likely cause, from the dongle's kernel log (not confirmed from the Mac's logs, which returned
+nothing readable): the Mac selects the gadget's configuration 3 ("ptp+apple md", the device-pairing
+channel) and writes to it about every 6 seconds; the gadget rejects each write (`bad OUT byte,
+buf[0] = 12`). The gadget imitates the car-facing part of an iPhone only, not the pairing protocol
+a Mac needs before it treats something as a device. A car instead sends the USB role-switch request
+the gadget is built to answer.
+
+A bench needs a real wired-CarPlay head unit.
+
 ## Flash budget
 
 The four OCBM box programs, as built here:
@@ -160,8 +179,6 @@ after a failed update.
 
 - Apple auth chip bus and address on this board.
 - Which USB controller (`ci_hdrc.0` or `ci_hdrc.1`) serves USB-C and which serves USB-A.
-- Whether Apple's CarPlay Simulator on a Mac accepts the dongle as a wired iPhone. The Mac does
-  enumerate it as one, so this is worth a test as a bench substitute for the car.
 - Whether the car verifies anything about the phone during the wired session.
 
 ## Next steps
