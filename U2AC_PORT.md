@@ -1,8 +1,8 @@
 # OCBM port to the Carlinkit CPC200-2air (U2AC)
 
 Working notes for bringing OCBM to a Carlinkit CPC200-2air wireless CarPlay dongle, used with a
-2018 Chevy Equinox. Started 2026-12-19. Nothing here has been flashed to or run on the device
-except the read-only survey.
+2018 Chevy Equinox. Started 2026-12-19. Nothing here has been written to the device's flash: the
+survey and the full-flash backup are read-only, and the RAM probe runs only from `/tmp`.
 
 ## Goal
 
@@ -164,6 +164,24 @@ stick into USB-A. LED meanings from the stock `etc/rgbLight.conf`:
 The survey writes only to the stick. Power-cycle the dongle afterwards; stock keeps CarPlay down
 after a failed update.
 
+## RAM probe stick
+
+The first run of our own code, RAM-only (zero flash risk, no clip needed). Built with
+`tools/ram_probe.sh` (box side: `tools/ram_probe_box.sh`, shipped as `tmp/once.sh`):
+
+```sh
+tools/ram_probe.sh            # -> ~/.cache/carlink-artifacts/ram_probe/
+```
+
+Copy BOTH `U2AC_AUTOKIT_Update.img` and the sidecar `ocbmd` to the stick root. On insert, `once.sh`
+(same aborted-update hook as the survey) copies `ocbmd` to `/tmp` and runs `ocbmd wpa` with no
+operand — a path that returns ocbmd's own `usage()` and exits before the pid lock, the Bluetooth
+probe or the accessory device are touched (`wpa.rs`, `main.rs:5693`). So it proves the cross-built
+static armv7 binary loads and runs on this board without starting the daemon or contending with the
+stock stack. It also writes read-only hardware recon to the stick (`ocbm_ramtest_<n>/`): CPU/mem,
+i2c buses and auth-chip hints, the `ci_hdrc` USB-controller mapping, loaded modules, Wi-Fi iface
+names. Nothing is written to flash; the update aborts. Backup taken 2026-12-19 (md5s above).
+
 ## Risks
 
 - **No recovery without hardware.** u-boot is HAB-signed, so USB serial-download recovery does not
@@ -183,13 +201,14 @@ after a failed update.
 
 ## Next steps
 
-1. Get a SPI clip programmer and dump the 16 MB flash.
-2. Get a shell on the device (custom image with dropbear, or a `once.sh` that enables it).
-3. Probe the Apple auth chip; capture the stock userspace log (`/tmp/ttyLog`) for a full session
-   with the car.
+1. ~~Dump the 16 MB flash.~~ Done 2026-12-19 via `tools/stock_backup.sh` (full read-only dump,
+   verified, kept off-repo). A SPI clip programmer is still needed before the FIRST flash write.
+2. Run the RAM probe (`tools/ram_probe.sh`) on the unit: confirm the armv7 `ocbmd` executes from
+   `/tmp` and read back the hardware recon (auth-chip bus, `ci_hdrc` mapping, iface names).
+3. Capture the stock userspace log (`/tmp/ttyLog`) for a full session with the car.
 4. Capture USB traffic between the stock dongle and the car, or a bench head unit.
-5. Run OCBM's phone-facing daemons on the device alongside stock, without the car, to confirm the
-   phone half works on this board.
+5. Run OCBM's phone-facing daemons from `/tmp` alongside stock (still RAM-only), without the car,
+   to confirm the phone half works on this board.
 6. Write the car-facing daemon.
 
 ## References
