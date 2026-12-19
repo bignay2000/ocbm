@@ -181,14 +181,52 @@ probe or the accessory device are touched (`wpa.rs`, `main.rs:5693`). So it prov
 static armv7 binary loads and runs on this board without starting the daemon or contending with the
 stock stack. It also writes read-only hardware recon to the stick (`ocbm_ramtest_<n>/`): CPU/mem,
 i2c buses and auth-chip hints, the `ci_hdrc` USB-controller mapping, loaded modules, Wi-Fi iface
-names. Nothing is written to flash; the update aborts. Backup taken 2026-12-19 (md5s above).
+names. Nothing is written to flash; the update aborts.
+
+## Stock update trigger (how our sticks run)
+
+`etc/mdev.conf` runs `etc/mdev/udisk_insert.sh` on `sd[a-z][0-9]` **add** (hotplug), which mounts
+the stick at `/mnt/UPAN` and runs `/script/update_box.sh &` (backgrounded). `update_box.sh` unwraps
+`<box_product_type>_Update.img`, untars it to `/tmp/update`, and runs `tmp/once.sh ||
+updateErrThenExit` — a non-zero `once.sh` exits the whole updater **before** `quickly_update.sh`
+copies anything, so nothing reaches flash. Because the mdev trigger fires on hotplug (not only at
+boot) and `update_box.sh` is backgrounded, a stick hot-inserted mid-session runs our `once.sh`
+concurrently with the live stack. On removal stock reboots only if `update_status` == 2 (success);
+our deliberate abort leaves it 3, so removal just unmounts. (Verified against the public U2AC
+2024.07 extract; `update_box.sh` is historically byte-stable.)
+
+## Car-session capture stick
+
+Captures the stock adapter's live session with the car. Built with `tools/car_capture.sh` (box
+side: `tools/car_capture_box.sh`):
+
+```sh
+tools/car_capture.sh          # -> ~/.cache/carlink-artifacts/car_capture/
+```
+
+Copy `U2AC_AUTOKIT_Update.img` to the stick root. In the car: power-cycle the dongle, let wireless
+CarPlay connect and use it ~1 min, then — with it still running — hot-insert the stick into USB-A.
+`once.sh` copies `/tmp/ttyLog` (== `/tmp/userspace.log`, the stock program's own session log),
+`dmesg`, a USB/session snapshot, and the full stock `/script` tree to `ocbm_carcap_<n>/`, then
+aborts. LED goes to the amber fault; wait ~10-15 s, pull the stick. Keep the output local — the log
+may carry secrets. No packet capture: the box has no `tcpdump`/`usbmon`, so a byte-level USB trace
+would need a cross-built `usbmon.ko` (future work); this captures the stock program's self-report.
+
+## Rootfs extraction gotcha
+
+The rootfs jffs2 uses a **Carlinkit-modified zlib** (node `compr = 0x16`, a cosmetic `78 5e` zlib
+header over a non-standard deflate body). `jefferson` and plain `zlib.decompress` cannot inflate it.
+The device decompresses its own fs natively, so grab stock scripts/configs from the unit (the
+capture stick copies `/script`) rather than extracting the dump on a workstation. The close public
+extract `ludwig-v …/Extracted/U2AC_2024.07.20.0937/` is a readable stand-in for the boot scripts.
 
 ## Risks
 
 - **No recovery without hardware.** u-boot is HAB-signed, so USB serial-download recovery does not
   work. Unbricking means rewriting the SPI flash with a clip programmer.
-- **No flash dump taken yet.** Activation data (`/etc/uuid_sign`) is unique to the unit and cannot
-  be regenerated. Dump the flash before any write to the rootfs.
+- **Flash dump taken 2026-12-19** (`tools/stock_backup.sh`, verified, kept local). Activation data
+  (`/etc/uuid_sign`) is unique to the unit and cannot be regenerated, so this dump is the only
+  restore image. A clip programmer is still required before the first flash *write*.
 - **Firmware is newer than the public archive.** 2024.12.23.1352 is not in the ludwig-v repo, so
   there is no stock image to restore from other than this unit's own dump.
 - **iOS changes.** Carlinkit absorbs CarPlay changes with firmware updates; an own implementation
@@ -217,7 +255,8 @@ names. Nothing is written to flash; the update aborts. Backup taken 2026-12-19 (
    (`ocbmd wpa` → `usage()`, exit 2), with ~76 MB RAM free under the stock stack. Recon answered the
    USB-controller and i2c-bus questions above; the fake-iPhone module set (`g_iphone`, `f_ptp*`) is
    loaded and reusable; ifaces are `wlan0`/`sta0`/`ncm0`.
-3. Capture the stock userspace log (`/tmp/ttyLog`) for a full session with the car.
+3. Capture a live car session (`tools/car_capture.sh`): the stock program's `/tmp/ttyLog`, `dmesg`
+   and USB state, hot-inserted mid-session. Built 2026-12-19; run in the car pending.
 4. Capture USB traffic between the stock dongle and the car, or a bench head unit.
 5. Run OCBM's phone-facing daemons from `/tmp` alongside stock (still RAM-only), without the car,
    to confirm the phone half works on this board.
