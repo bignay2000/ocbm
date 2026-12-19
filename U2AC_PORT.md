@@ -261,6 +261,12 @@ extract `ludwig-v …/Extracted/U2AC_2024.07.20.0937/` is a readable stand-in fo
 5. Run OCBM's phone-facing daemons from `/tmp` alongside stock (still RAM-only), without the car,
    to confirm the phone half works on this board.
 6. Write the car-facing daemon.
+7. (Side task) Reverse the RGB LED driver. The 24-bit color map is `etc/rgbLight.conf`
+   (`0xRRGGBB`, channels capped at `0x7F`), but the data pin + wire protocol live in the closed
+   main binary — `init_gpio.sh` sets up only enable/power GPIOs (gpio1/6/7), not the LED data line
+   (likely a single-wire WS2812-style LED or PWM). Find it by disassembling the stock binary's LED
+   routine or a logic analyzer on the LED line. Then a RAM probe can flash a custom "done" color
+   instead of the ambiguous amber Fault, and our own firmware drives every color/pattern directly.
 
 ## References
 
