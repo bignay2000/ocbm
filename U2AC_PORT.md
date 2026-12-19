@@ -261,12 +261,17 @@ extract `ludwig-v …/Extracted/U2AC_2024.07.20.0937/` is a readable stand-in fo
 5. Run OCBM's phone-facing daemons from `/tmp` alongside stock (still RAM-only), without the car,
    to confirm the phone half works on this board.
 6. Write the car-facing daemon.
-7. (Side task) Reverse the RGB LED driver. The 24-bit color map is `etc/rgbLight.conf`
-   (`0xRRGGBB`, channels capped at `0x7F`), but the data pin + wire protocol live in the closed
-   main binary — `init_gpio.sh` sets up only enable/power GPIOs (gpio1/6/7), not the LED data line
-   (likely a single-wire WS2812-style LED or PWM). Find it by disassembling the stock binary's LED
-   routine or a logic analyzer on the LED line. Then a RAM probe can flash a custom "done" color
-   instead of the ambiguous amber Fault, and our own firmware drives every color/pattern directly.
+7. (Side task) Implement RGB LED control. The driver is the stock **`colorLightDaemon`** (30 KB,
+   packed, maps `/dev/mem`, no socket/fifo), which OCBM keeps rather than reimplementing
+   (`ccpa/installer/ocbm_finish.sh`). The 24-bit colour map is `etc/rgbLight.conf` (`0xRRGGBB`,
+   channels capped at `0x7F`); the main program parses it and feeds the daemon a colour, which the
+   daemon writes to peripheral registers. Because the binary is packed, the register protocol is
+   found on-device, not by disassembly: `tools/led_recon.sh` (built 2026-12-19) snapshots every
+   `/dev/mem` region in `colorLightDaemon`'s `/proc/<pid>/maps` three times while the LED blinks —
+   diffing the snapshots shows which registers carry the colour (PWM duty or GPIO). Then write
+   `ledctl` (mmap `/dev/mem`, set those registers) so a RAM probe can flash a custom "done" colour
+   instead of the ambiguous amber Fault, and our firmware drives every colour/pattern directly.
+   Remaining: run `led_recon.sh` on the unit, diff `regs_*.bin`, write `ledctl`.
 
 ## References
 
