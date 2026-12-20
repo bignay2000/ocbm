@@ -271,7 +271,22 @@ extract `ludwig-v …/Extracted/U2AC_2024.07.20.0937/` is a readable stand-in fo
    diffing the snapshots shows which registers carry the colour (PWM duty or GPIO). Then write
    `ledctl` (mmap `/dev/mem`, set those registers) so a RAM probe can flash a custom "done" colour
    instead of the ambiguous amber Fault, and our firmware drives every colour/pattern directly.
-   Remaining: run `led_recon.sh` on the unit, diff `regs_*.bin`, write `ledctl`.
+
+   **Ran `led_recon` 2026-12-19 (`~/CarlinkitBackup/ocbm_ledre_1`).** `colorLightDaemon` (pid 275)
+   maps a single page at **GPIO1 `0x0209c000`** and nothing else; launched with no args
+   (`start_main_service.sh:81`), no IPC fds. GPIO1 `DR` was **constant (`0xf00002c0`) across all three
+   snapshots while the LED visibly blinked** → the colour is **streamed on a GPIO pin (WS2812-style
+   addressable LED)**, not a static register/PWM duty. Output pins (GDIR) = 1,2,3,5,6,7,9; currently
+   high 6,7,9 (enable lines from `init_gpio.sh`), low 1,2,3,5. Idle WS2812 line = low, so the data
+   pin is one of the colourLightDaemon-driven lows (2/3/5 most likely; `init_gpio.sh` owns 1/6/7).
+   So there is no simple register to write and no exposed daemon knob. Remaining options, in order of
+   leverage: (a) **identify the LED part** (open the case / read the chip, or scope the data line) to
+   confirm WS2812 vs APA102/SK9822 — decisive and cheap; (b) LD_PRELOAD shim on a copy of
+   colorLightDaemon to log how it learns the colour (maybe a polled file we could reuse); (c) a fast
+   GPIO1 `DR` sampler to pin the data line, then a userspace bit-bang (WS2812 timing from Linux
+   userspace is jitter-prone and may be unreliable). Our own firmware will drive the LED directly
+   once the part/protocol is known; `tools/memread.c` + `tools/led_recon.sh` are the groundwork.
+   (Side corroboration: `check_mfg_mode.sh` writes `ci_hdrc.1/inputs/b_bus_req` → ci_hdrc.1 = car.)
 
 ## References
 
